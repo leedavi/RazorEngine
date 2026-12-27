@@ -2,6 +2,8 @@
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <TargetFramework>net451</TargetFramework>
+    <!-- SDK versions infer different Windows RIDs for .NET Framework executables. -->
+    <RuntimeIdentifiers>win7-x86;win7-x64;win-x86;win-x64</RuntimeIdentifiers>
     <IsPackable>false</IsPackable>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
     <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
