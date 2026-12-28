@@ -17,12 +17,7 @@ namespace RazorEngine.Templating
         internal override ITemplate ResolveInternal(string cacheName, object model, Type modelType, DynamicViewBag viewbag, ResolveType resolveType, ITemplateKey context)
         {
             var templateKey = GetKey(cacheName, resolveType, context);
-            ICompiledTemplate compiledTemplate;
-            if (!Configuration.CachingProvider.TryRetrieveTemplate(templateKey, modelType, out compiledTemplate))
-            {
-                compiledTemplate = Compile(templateKey, modelType);
-                Configuration.CachingProvider.CacheTemplate(compiledTemplate, templateKey);
-            }
+            var compiledTemplate = CachedService.GetCompiledTemplate(templateKey, modelType, true);
             return CreateTemplate(compiledTemplate, model, viewbag);
         }
     }

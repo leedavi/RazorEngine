@@ -91,7 +91,7 @@
 
             const string rawTemplateFileMsg = "The template-file we tried to compile is: {0}\n";
             const string rawTemplate = "The template we tried to compile is: {0}\n";
-            const string rawTmpFiles = "Temporary files of the compilation can be found in (please delete the folder): {0}\n";
+            const string rawTmpFiles = "Temporary files of the compilation may remain in: {0}\n";
             const string rawSourceCode = "The generated source code is: {0}\n";
 
             string templateFileMsg;
@@ -103,7 +103,10 @@
             string tempFilesMsg = string.Empty;
             if (files.TmpFolder != null)
             {
-                tempFilesMsg = string.Format(rawTmpFiles, files.TmpFolder);
+                var message = Compilation.DnnTemporaryDirectories.IsManagedPath(files.TmpFolder)
+                    ? rawTmpFiles
+                    : "Temporary files of the compilation can be found in (please delete the folder): {0}\n";
+                tempFilesMsg = string.Format(message, files.TmpFolder);
             }
 
             string sourceCodeMessage = string.Empty;

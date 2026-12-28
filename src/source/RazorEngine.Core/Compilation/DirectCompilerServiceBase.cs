@@ -63,11 +63,14 @@
         /// Creates the compile results for the specified <see cref="TypeContext"/>.
         /// </summary>
         /// <param name="context">The type context.</param>
+        /// <param name="temporaryDirectory">The allocated working directory, if any.</param>
         /// <returns>The compiler results.</returns>
         [Pure]
         [SecurityCritical]
-        private Tuple<CompilerResults, string> Compile(TypeContext context)
+        private Tuple<CompilerResults, string> Compile(TypeContext context, out string temporaryDirectory, out string scratchDirectory)
         {
+            temporaryDirectory = null;
+            scratchDirectory = null;
             if (_disposed)
                 throw new ObjectDisposedException(GetType().Name);
 
@@ -100,20 +103,30 @@
 
 
             @params.ReferencedAssemblies.AddRange(fileAssemblies);
+            if (DnnTemporaryDirectories.IsAvailable)
+            {
+                scratchDirectory = DnnTemporaryDirectories.Create();
+                @params.TempFiles = new TempFileCollection(scratchDirectory, false);
+            }
             if (!inMemory)
             {
-                @params.TempFiles = new TempFileCollection(GetTemporaryDirectory(), true);
-                var assemblyName = Path.Combine(@params.TempFiles.TempDir,
-                    String.Format("{0}.dll", GetAssemblyName(context)));
-                @params.TempFiles.AddFile(assemblyName, true);
+                temporaryDirectory = GetTemporaryDirectory();
+                if (scratchDirectory == null)
+                    @params.TempFiles = new TempFileCollection(temporaryDirectory, true);
+                var fileName = DnnTemporaryDirectories.IsManagedPath(temporaryDirectory)
+                    ? context.ClassName : GetAssemblyName(context);
+                var assemblyName = Path.Combine(temporaryDirectory,
+                    String.Format("{0}.dll", fileName));
+                if (scratchDirectory == null)
+                    @params.TempFiles.AddFile(assemblyName, true);
                 @params.OutputAssembly = assemblyName;
             }
-            
+
             var results = _codeDomProvider.CompileAssemblyFromSource(@params, new [] { sourceCode });
             if (Debug)
             {
                 bool written = false;
-                var targetFile = Path.Combine(results.TempFiles.TempDir, "generated_template." + SourceFileExtension);
+                var targetFile = Path.Combine(temporaryDirectory, "generated_template." + SourceFileExtension);
                 if (!written && !File.Exists(targetFile))
                 {
                     File.WriteAllText(targetFile, sourceCode);
@@ -232,67 +245,88 @@
         [Pure, SecurityCritical]
         private Tuple<Type, CompilationData> CompileTypeImpl(TypeContext context)
         {
-            var result = Compile(context);
-            var compileResult = result.Item1;
+            string temporaryDirectory = null;
+            string scratchDirectory = null;
+            var succeeded = false;
+            try
+            {
+                var result = Compile(context, out temporaryDirectory, out scratchDirectory);
+                var compileResult = result.Item1;
 
-            CompilationData tmpDir;
-            if (!UseInMemoryCompilation && compileResult.TempFiles != null)
-            {
-                tmpDir = new CompilationData(result.Item2, compileResult.TempFiles.TempDir);
-            }
-            else
-            {
-                tmpDir = new CompilationData(result.Item2, null);
-            }
-
-            if (compileResult.Errors != null && compileResult.Errors.HasErrors)
-            {
-                throw new TemplateCompilationException(
-                    compileResult.Errors
-                    .Cast<CompilerError>()
-                    .Select(error =>
-                        new RazorEngineCompilerError(
-                            error.ErrorText,
-                            error.FileName,
-                            error.Line,
-                            error.Column,
-                            error.ErrorNumber,
-                            error.IsWarning)),
-                    tmpDir, context.TemplateContent);
-            }
-            if (UseInMemoryCompilation)
-            {
-                if (compileResult.CompiledAssembly == null)
-                    throw new TemplateLoadingException("In-memory CodeDom compilation did not produce an assembly.");
-            }
-            else
-            {
-                // Debug keeps the assembly on disk. DisableTempFileLocking loads the bytes so the
-                // file is not locked; RazorEngineService rejects that combination with Debug.
-                var assemblyPath = compileResult.PathToAssembly;
-                if (DisableTempFileLocking)
-                    compileResult.CompiledAssembly = Assembly.Load(File.ReadAllBytes(assemblyPath));
+                CompilationData tmpDir;
+                if (!UseInMemoryCompilation && compileResult.TempFiles != null)
+                {
+                    tmpDir = new CompilationData(result.Item2, temporaryDirectory);
+                }
                 else
-                    compileResult.CompiledAssembly = Assembly.LoadFile(assemblyPath);
+                {
+                    tmpDir = new CompilationData(result.Item2, null);
+                }
+
+                if (compileResult.Errors != null && compileResult.Errors.HasErrors)
+                {
+                    throw new TemplateCompilationException(
+                        compileResult.Errors
+                        .Cast<CompilerError>()
+                        .Select(error =>
+                            new RazorEngineCompilerError(
+                                error.ErrorText,
+                                error.FileName,
+                                error.Line,
+                                error.Column,
+                                error.ErrorNumber,
+                                error.IsWarning)),
+                        tmpDir, context.TemplateContent);
+                }
+                if (UseInMemoryCompilation)
+                {
+                    if (compileResult.CompiledAssembly == null)
+                        throw new TemplateLoadingException("In-memory CodeDom compilation did not produce an assembly.");
+                }
+                else
+                {
+                    // Debug keeps the assembly on disk. DisableTempFileLocking loads the bytes so the
+                    // file is not locked; RazorEngineService rejects that combination with Debug.
+                    var assemblyPath = compileResult.PathToAssembly;
+                    if (DisableTempFileLocking)
+                        compileResult.CompiledAssembly = Assembly.Load(File.ReadAllBytes(assemblyPath));
+                    else
+                        compileResult.CompiledAssembly = Assembly.LoadFile(assemblyPath);
+                }
+                var type = compileResult.CompiledAssembly.GetType(DynamicTemplateNamespace + "." + context.ClassName);
+                if (type == null)
+                {
+                    try
+                    {
+                        compileResult.CompiledAssembly.GetTypes();
+                    }
+                    catch (Exception e)
+                    {
+                        throw new TemplateLoadingException("Unable to load types of the laded assembly", e);
+                    }
+                    // if we are here we just throw
+                    throw new TemplateLoadingException("We could not find the type in the compiled assembly!");
+                }
+                var compiledType = Tuple.Create(type, tmpDir);
+                succeeded = true;
+                return compiledType;
             }
-            var type = compileResult.CompiledAssembly.GetType(DynamicTemplateNamespace + "." + context.ClassName);
-            if (type == null)
+            finally
             {
                 try
                 {
-                    compileResult.CompiledAssembly.GetTypes();
+                    DnnTemporaryDirectories.Release(scratchDirectory);
+                    if (!succeeded)
+                        DnnTemporaryDirectories.Release(temporaryDirectory);
                 }
-                catch (Exception e)
+                catch (SecurityException ex)
                 {
-                    throw new TemplateLoadingException("Unable to load types of the laded assembly", e);
+                    System.Diagnostics.Trace.TraceWarning("Could not clean the DNN compilation directory: {0}", ex);
                 }
-                // if we are here we just throw
-                throw new TemplateLoadingException("We could not find the type in the compiled assembly!");
             }
-            return Tuple.Create(type, tmpDir);
         }
 
-        
+
         [Pure, SecurityCritical]
         private Tuple<Type, CompilationData> CompileType_Windows(TypeContext context)
         {

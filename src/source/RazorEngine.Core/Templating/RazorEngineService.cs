@@ -26,6 +26,8 @@ namespace RazorEngine.Templating
         private readonly ITemplateServiceConfiguration _config;
         //private readonly RazorEngineCore _core;
         private readonly RazorEngineCore _core_with_cache;
+        private static readonly ConcurrentDictionary<string, byte> CleanedCacheRoots =
+            new ConcurrentDictionary<string, byte>(StringComparer.OrdinalIgnoreCase);
 
         /// <summary>
         /// One gate per template key and normalised model type so concurrent cache misses
@@ -55,8 +57,34 @@ namespace RazorEngine.Templating
             }
 
             _config = config;
+            if (RazorEngine.Compilation.DnnTemporaryDirectories.IsAvailable)
+                CleanupDnnFiles();
             //_core = new RazorEngineCore(config, this);
             _core_with_cache = new RazorEngineCoreWithCache(new ReadOnlyTemplateServiceConfiguration(config), this);
+        }
+
+        private static void CleanupDnnFiles()
+        {
+            var root = RazorEngine.Compilation.DnnTemporaryDirectories.RootPath;
+            if (!CleanedCacheRoots.TryAdd(root, 0))
+                return;
+            try
+            {
+                RazorEngine.Compilation.DnnTemporaryDirectories.CleanupStale();
+                new RazorEngine.Compilation.PersistentAssemblyStore(root).CleanupStale();
+            }
+            catch (System.IO.IOException ex)
+            {
+                byte ignored;
+                CleanedCacheRoots.TryRemove(root, out ignored);
+                System.Diagnostics.Trace.TraceWarning("RazorEngine cache cleanup failed: {0}", ex);
+            }
+            catch (UnauthorizedAccessException ex)
+            {
+                byte ignored;
+                CleanedCacheRoots.TryRemove(root, out ignored);
+                System.Diagnostics.Trace.TraceWarning("RazorEngine cache cleanup failed: {0}", ex);
+            }
         }
 
         /// <summary>
@@ -122,7 +150,7 @@ namespace RazorEngine.Templating
         public bool IsTemplateCached(ITemplateKey key, Type modelType)
         {
             ICompiledTemplate template;
-            return Configuration.CachingProvider.TryRetrieveTemplate(key, modelType, out template);
+            return TryRetrieveCurrentTemplate(key, modelType, out template);
         }
 
         /// <summary>
@@ -205,7 +233,7 @@ namespace RazorEngine.Templating
         internal ICompiledTemplate GetCompiledTemplate(ITemplateKey key, Type modelType, bool compileOnCacheMiss)
         {
             ICompiledTemplate template;
-            if (_config.CachingProvider.TryRetrieveTemplate(key, modelType, out template))
+            if (TryRetrieveCurrentTemplate(key, modelType, out template))
                 return template;
 
             if (!compileOnCacheMiss)
@@ -219,11 +247,13 @@ namespace RazorEngine.Templating
                 try
                 {
                     ICompiledTemplate cached;
-                    if (_config.CachingProvider.TryRetrieveTemplate(key, modelType, out cached))
+                    if (TryRetrieveCurrentTemplate(key, modelType, out cached))
                         return cached;
 
                     // A failed compile throws and is not cached, so a later attempt can succeed.
-                    return CompileAndCacheInternal(key, modelType);
+                    var compiled = _core_with_cache.Compile(key, modelType, false);
+                    _config.CachingProvider.CacheTemplate(compiled, key);
+                    return compiled;
                 }
                 finally
                 {
@@ -235,6 +265,24 @@ namespace RazorEngine.Templating
                     }
                 }
             }
+        }
+
+        private bool TryRetrieveCurrentTemplate(ITemplateKey key, Type modelType, out ICompiledTemplate template)
+        {
+            if (!_config.CachingProvider.TryRetrieveTemplate(key, modelType, out template))
+                return false;
+            if (!RazorEngine.Compilation.DnnTemporaryDirectories.IsAvailable)
+                return true;
+
+            var source = _core_with_cache.Resolve(key);
+            string content;
+            using (var reader = source.GetTemplateReader())
+                content = reader.ReadToEnd();
+            if (string.Equals(content, template.Template.Template, StringComparison.Ordinal) &&
+                string.Equals(source.TemplateFile, template.Template.TemplateFile, StringComparison.Ordinal))
+                return true;
+            template = null;
+            return false;
         }
 
         /// <summary>
@@ -296,8 +344,7 @@ namespace RazorEngine.Templating
         public void RunCompile(ITemplateKey key, System.IO.TextWriter writer, Type modelType = null, object model = null, DynamicViewBag viewBag = null)
         {
             var template = GetCompiledTemplate(key, modelType, true);
-
-            Run(key, writer, modelType, model, viewBag);
+            RunCompiledTemplate(template, writer, model, viewBag);
         }
 
         /// <summary>
@@ -311,6 +358,11 @@ namespace RazorEngine.Templating
         public void Run(ITemplateKey key, System.IO.TextWriter writer, Type modelType = null, object model = null, DynamicViewBag viewBag = null)
         {
             var template = GetCompiledTemplate(key, modelType, false);
+            RunCompiledTemplate(template, writer, model, viewBag);
+        }
+
+        private void RunCompiledTemplate(ICompiledTemplate template, System.IO.TextWriter writer, object model, DynamicViewBag viewBag)
+        {
 #if RAZOR4
             try
             {

@@ -20,6 +20,8 @@
         /// </summary>
         private readonly RazorEngineService _cached;
 
+        internal RazorEngineService CachedService { get { return _cached; } }
+
         private bool _disposed;
 
         private readonly ReferencesListForDynamicAssemblyResolution _references = new ReferencesListForDynamicAssemblyResolution();
@@ -65,12 +67,23 @@
         /// <param name="modelType">The model type.</param>
         public ICompiledTemplate Compile(ITemplateKey key, Type modelType)
         {
+            return Compile(key, modelType, true);
+        }
+
+        internal ICompiledTemplate Compile(ITemplateKey key, Type modelType, bool forceCompilation)
+        {
             Contract.Requires(key != null);
-            var source = Resolve(key);
-            var result = CreateTemplateType(source, modelType);
+            var resolved = Resolve(key);
+            ITemplateSource source = resolved;
+            if (DnnTemporaryDirectories.IsAvailable)
+            {
+                using (var reader = resolved.GetTemplateReader())
+                    source = new LoadedTemplateSource(reader.ReadToEnd(), resolved.TemplateFile);
+            }
+            var result = CreateTemplateType(source, modelType, key.GetUniqueKeyString(), forceCompilation);
             return new CompiledTemplate(result.Item2, key, source, result.Item1, modelType);
         }
-        
+
         /// <summary>
         /// Creates an instance of <see cref="ITemplate"/> from the specified string template.
         /// </summary>
@@ -101,6 +114,12 @@
         [Pure][SecuritySafeCritical] // This should not be SecuritySafeCritical (make the template classes SecurityCritical instead)
         public virtual Tuple<Type, CompilationData> CreateTemplateType(ITemplateSource razorTemplate, Type modelType)
         {
+            return CreateTemplateType(razorTemplate, modelType, null, true);
+        }
+
+        [SecuritySafeCritical]
+        private Tuple<Type, CompilationData> CreateTemplateType(ITemplateSource razorTemplate, Type modelType, string templateKey, bool forceCompilation)
+        {
             var context = new TypeContext(_references.AddReferences)
             {
                 ModelType = modelType ?? typeof(System.Dynamic.DynamicObject),
@@ -121,7 +140,29 @@
 #pragma warning restore 0618 // Backwards Compat.
 #endif
                 service.ReferenceResolver = _config.ReferenceResolver ?? new UseCurrentAssembliesReferenceResolver();
-                
+
+                var roslyn = service as RazorEngine.Roslyn.CSharp.CSharpRoslynCompilerService;
+                if (templateKey != null && !_config.Debug && DnnTemporaryDirectories.IsAvailable &&
+                    _config.CompilerServiceFactory.GetType() == typeof(RazorEngine.Roslyn.RoslynCompilerServiceFactory) &&
+                    service.ReferenceResolver.GetType() == typeof(UseCurrentAssembliesReferenceResolver) &&
+                    roslyn != null && roslyn.GetType() == typeof(RazorEngine.Roslyn.CSharp.CSharpRoslynCompilerService))
+                {
+                    context.UsePersistentClassName();
+                    context.PersistentTemplateKey = templateKey;
+                    roslyn.PersistentCacheRoot = DnnTemporaryDirectories.RootPath;
+                    roslyn.ForceCompilation = forceCompilation;
+                    if (System.Web.Hosting.HostingEnvironment.IsHosted)
+                        service.ReferenceResolver = new HostedReferenceResolver(() =>
+                            System.Web.Compilation.BuildManager.GetReferencedAssemblies().Cast<Assembly>());
+                }
+                else if (templateKey != null && DnnTemporaryDirectories.IsAvailable)
+                {
+                    System.Diagnostics.Trace.TraceInformation(
+                        "RazorEngine persistent cache bypass: Debug={0}, compiler factory={1}, compiler={2}, reference resolver={3}.",
+                        _config.Debug, _config.CompilerServiceFactory.GetType().FullName,
+                        service.GetType().FullName, service.ReferenceResolver.GetType().FullName);
+                }
+
                 var result = service.CompileType(context);
 
                 return result;

@@ -54,6 +54,11 @@ namespace RazorEngine.Compilation
             (new PermissionSet(PermissionState.Unrestricted)).Assert();
             if (tmpFolder != null)
             {
+                if (DnnTemporaryDirectories.IsManagedPath(tmpFolder))
+                {
+                    DnnTemporaryDirectories.Release(tmpFolder);
+                    return;
+                }
                 try
                 {
                     foreach (var item in Directory.EnumerateFiles(tmpFolder))

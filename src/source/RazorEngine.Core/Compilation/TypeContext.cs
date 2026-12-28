@@ -44,6 +44,13 @@
         /// </summary>
         public string ClassName { get; private set; }
 
+        internal string PersistentTemplateKey { get; set; }
+
+        internal void UsePersistentClassName()
+        {
+            ClassName = "RazorEngine_PersistentTemplate";
+        }
+
         /// <summary>
         /// Gets or sets the model type.
         /// </summary>

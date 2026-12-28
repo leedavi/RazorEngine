@@ -37,7 +37,7 @@ namespace RazorEngine.Compilation.ReferenceResolver
         /// Assemblies loaded from memory, and some host assemblies (for example Azure Functions native helpers),
         /// throw when <see cref="Assembly.Location"/> is read. Skip those instead of failing reference resolution.
         /// </summary>
-        private static bool IsValidAssembly(Assembly assembly)
+        internal static bool IsValidAssembly(Assembly assembly)
         {
             if (assembly == null || assembly.IsDynamic)
                 return false;

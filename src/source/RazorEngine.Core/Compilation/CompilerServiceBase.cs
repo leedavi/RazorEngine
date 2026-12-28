@@ -183,7 +183,9 @@
         /// <returns></returns>
         protected virtual string GetTemporaryDirectory()
         {
-            return GetDefaultTemporaryDirectory();
+            return DnnTemporaryDirectories.IsAvailable
+                ? DnnTemporaryDirectories.Create(Debug)
+                : GetDefaultTemporaryDirectory();
         }
 
         /// <summary>
@@ -316,7 +318,10 @@
             var host = CreateHost(templateType, modelType, className);
 
             // Add any required namespace imports
-            foreach (string ns in GetNamespaces(templateType, namespaceImports))
+            var namespaces = GetNamespaces(templateType, namespaceImports);
+            if (context.PersistentTemplateKey != null)
+                namespaces = namespaces.OrderBy(ns => ns, StringComparer.Ordinal);
+            foreach (string ns in namespaces)
                 host.NamespaceImports.Add(ns);
 
             // Gets the generator result.

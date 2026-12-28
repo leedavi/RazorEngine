@@ -63,7 +63,7 @@
         {
             _dynamicTemplates.AddOrUpdate(key, source, (k, oldSource) =>
             {
-                if (oldSource.Template != source.Template)
+                if (oldSource.Template != source.Template && !RazorEngine.Compilation.DnnTemporaryDirectories.IsAvailable)
                 {
                     throw new InvalidOperationException("The same key was already used for another template!");
                 }

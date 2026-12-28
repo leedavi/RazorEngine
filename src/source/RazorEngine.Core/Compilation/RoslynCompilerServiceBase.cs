@@ -19,6 +19,7 @@ using System.Reflection;
 using System.Security;
 using System.Security.Permissions;
 using Microsoft.CodeAnalysis.Emit;
+using RazorEngine.Templating;
 
 
 namespace RazorEngine.Roslyn.CSharp
@@ -29,6 +30,9 @@ namespace RazorEngine.Roslyn.CSharp
     [SecurityCritical]
     public abstract class RoslynCompilerServiceBase : CompilerServiceBase
     {
+        internal string PersistentCacheRoot { get; set; }
+        internal bool ForceCompilation { get; set; }
+
         [SecuritySafeCritical]
         private class SelectMetadataReference : CompilerReference.ICompilerReferenceVisitor<MetadataReference>
         {
@@ -203,38 +207,94 @@ namespace RazorEngine.Roslyn.CSharp
 
             (new PermissionSet(PermissionState.Unrestricted)).Assert();
 
+            var references = GetAllReferences(context).ToArray();
+            PersistentAssemblyStore store = null;
+            string identity = null;
+            string slot = null;
+            if (PersistentCacheRoot != null)
+            {
+                try
+                {
+                    slot = PersistentCompilationIdentity.CreateSlot(context.TemplateContent.TemplateFile,
+                        context.PersistentTemplateKey, context.ModelType, context.TemplateType);
+                    identity = PersistentCompilationIdentity.Create(sourceCode, context.TemplateContent.TemplateFile,
+                        context.PersistentTemplateKey, context.ModelType, context.TemplateType, references);
+                    store = new PersistentAssemblyStore(PersistentCacheRoot);
+                    assemblyName = DynamicTemplateNamespace + ".Cache_" + identity;
+                    var bytes = ForceCompilation ? null : store.TryRead(slot, identity);
+                    if (ForceCompilation)
+                        System.Diagnostics.Trace.TraceInformation("RazorEngine persistent cache bypass: explicit Compile; identity {0}.", identity);
+                    else if (bytes == null)
+                        System.Diagnostics.Trace.TraceInformation("RazorEngine persistent cache miss: identity {0}.", identity);
+                    if (bytes != null)
+                    {
+                        try
+                        {
+                            var cachedAssembly = Assembly.Load(bytes);
+                            var cachedType = cachedAssembly.GetType(DynamicTemplateNamespace + "." + context.ClassName);
+                            if (cachedType != null && typeof(ITemplate).IsAssignableFrom(cachedType))
+                            {
+                                System.Diagnostics.Trace.TraceInformation("RazorEngine persistent cache hit: identity {0}.", identity);
+                                return Tuple.Create(cachedType, new CompilationData(sourceCode, null));
+                            }
+                            System.Diagnostics.Trace.TraceWarning("RazorEngine cached assembly does not contain its template type: {0}", identity);
+                        }
+                        catch (BadImageFormatException ex)
+                        {
+                            System.Diagnostics.Trace.TraceWarning("RazorEngine cached assembly is invalid: {0}", ex);
+                        }
+                        catch (FileLoadException ex)
+                        {
+                            System.Diagnostics.Trace.TraceWarning("RazorEngine cached assembly could not be loaded: {0}", ex);
+                        }
+                        catch (TypeLoadException ex)
+                        {
+                            System.Diagnostics.Trace.TraceWarning("RazorEngine cached template type could not be loaded: {0}", ex);
+                        }
+                        store.Invalidate(slot, bytes);
+                    }
+                }
+                catch (IOException ex)
+                {
+                    System.Diagnostics.Trace.TraceWarning("RazorEngine persistent cache could not be read: {0}", ex);
+                    store = null;
+                }
+                catch (UnauthorizedAccessException ex)
+                {
+                    System.Diagnostics.Trace.TraceWarning("RazorEngine persistent cache could not be accessed: {0}", ex);
+                    store = null;
+                }
+            }
+
             // Files exist only for Debug, so source and PDBs stay where a debugger can find them.
             bool inMemory = UseInMemoryCompilation;
             string tempDir = inMemory ? null : GetTemporaryDirectory();
-            var sourceCodeFile = inMemory
-                ? String.Format("{0}.{1}", assemblyName, SourceFileExtension)
-                : Path.Combine(tempDir, String.Format("{0}.{1}", assemblyName, SourceFileExtension));
-            if (!inMemory)
-                File.WriteAllText(sourceCodeFile, sourceCode);
+            var compilationData = new CompilationData(sourceCode, tempDir);
+            Stream assemblyStream = null;
+            Stream pdbStream = null;
+            bool succeeded = false;
+            try
+            {
+                var fileName = !inMemory && DnnTemporaryDirectories.IsManagedPath(tempDir) ? "template" : assemblyName;
+                var sourceCodeFile = inMemory
+                    ? String.Format("{0}.{1}", fileName, SourceFileExtension)
+                    : Path.Combine(tempDir, String.Format("{0}.{1}", fileName, SourceFileExtension));
+                if (!inMemory)
+                    File.WriteAllText(sourceCodeFile, sourceCode);
 
-            var references = GetAllReferences(context);
+                var compilation =
+                    GetEmptyCompilation(assemblyName)
+                    .AddSyntaxTrees(GetSyntaxTree(sourceCode, sourceCodeFile))
+                    .AddReferences(GetMetadataReferences(references));
 
-            var compilation =
-                GetEmptyCompilation(assemblyName)
-                .AddSyntaxTrees(
-                    GetSyntaxTree(sourceCode, sourceCodeFile))
-                .AddReferences(GetMetadataReferences(references));
-
-            compilation =
-                compilation
-                .WithOptions(
+                compilation = compilation.WithOptions(
                     CreateOptions(context)
                     .WithOutputKind(OutputKind.DynamicallyLinkedLibrary)
                     .WithPlatform(Platform.AnyCpu)
                     .WithSourceReferenceResolver(new RazorEngineSourceReferenceResolver(sourceCodeFile)));
 
-            string assemblyFile = null;
-            string assemblyPdbFile = null;
-            var compilationData = new CompilationData(sourceCode, tempDir);
-            Stream assemblyStream = null;
-            Stream pdbStream = null;
-            try
-            {
+                string assemblyFile = null;
+                string assemblyPdbFile = null;
                 EmitOptions opts;
                 if (inMemory)
                 {
@@ -244,8 +304,8 @@ namespace RazorEngine.Roslyn.CSharp
                 }
                 else
                 {
-                    assemblyFile = Path.Combine(tempDir, String.Format("{0}.dll", assemblyName));
-                    assemblyPdbFile = Path.Combine(tempDir, String.Format("{0}.pdb", assemblyName));
+                    assemblyFile = Path.Combine(tempDir, String.Format("{0}.dll", fileName));
+                    assemblyPdbFile = Path.Combine(tempDir, String.Format("{0}.pdb", fileName));
                     assemblyStream = File.Open(assemblyFile, FileMode.Create, FileAccess.ReadWrite);
                     pdbStream = File.Open(assemblyPdbFile, FileMode.Create, FileAccess.ReadWrite);
                     opts = new EmitOptions().WithPdbFilePath(assemblyPdbFile);
@@ -278,6 +338,26 @@ namespace RazorEngine.Roslyn.CSharp
                 {
                     var rawAssembly = ((MemoryStream)assemblyStream).ToArray();
                     var rawPdb = ((MemoryStream)pdbStream).ToArray();
+                    if (store != null)
+                    {
+                        try
+                        {
+                            var currentIdentity = PersistentCompilationIdentity.Create(sourceCode, context.TemplateContent.TemplateFile,
+                                context.PersistentTemplateKey, context.ModelType, context.TemplateType, references);
+                            if (currentIdentity == identity)
+                                store.Write(slot, identity, rawAssembly);
+                            else
+                                System.Diagnostics.Trace.TraceWarning("RazorEngine references changed during compilation; the assembly was not cached.");
+                        }
+                        catch (IOException ex)
+                        {
+                            System.Diagnostics.Trace.TraceWarning("RazorEngine persistent cache could not be written: {0}", ex);
+                        }
+                        catch (UnauthorizedAccessException ex)
+                        {
+                            System.Diagnostics.Trace.TraceWarning("RazorEngine persistent cache could not be written: {0}", ex);
+                        }
+                    }
                     assembly = rawPdb.Length > 0
                         ? Assembly.Load(rawAssembly, rawPdb)
                         : Assembly.Load(rawAssembly);
@@ -302,6 +382,9 @@ namespace RazorEngine.Roslyn.CSharp
                 }
 
                 var type = assembly.GetType(DynamicTemplateNamespace + "." + context.ClassName);
+                if (type == null)
+                    throw new Templating.TemplateLoadingException("The compiled assembly does not contain its template type.");
+                succeeded = true;
                 return Tuple.Create(type, compilationData);
             }
             finally
@@ -310,6 +393,8 @@ namespace RazorEngine.Roslyn.CSharp
                     assemblyStream.Dispose();
                 if (pdbStream != null)
                     pdbStream.Dispose();
+                if (!succeeded && tempDir != null && DnnTemporaryDirectories.IsManagedPath(tempDir))
+                    compilationData.DeleteAll();
             }
         }
 

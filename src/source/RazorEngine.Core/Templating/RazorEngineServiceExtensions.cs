@@ -62,6 +62,52 @@ namespace RazorEngine.Templating
         }
 
         /// <summary>
+        /// Prepares a template without running it, reusing a matching compiled template when available.
+        /// Supported by services created by <see cref="RazorEngineService.Create()"/>.
+        /// </summary>
+        /// <param name="service">The built-in template service.</param>
+        /// <param name="key">The template key.</param>
+        /// <param name="modelType">The model type, or null for a dynamic model.</param>
+        public static void CompileOrLoad(this IRazorEngineService service, ITemplateKey key, Type modelType = null)
+        {
+            if (service == null)
+                throw new ArgumentNullException("service");
+            if (key == null)
+                throw new ArgumentNullException("key");
+            var core = GetPrewarmingService(service, modelType);
+            core.GetCompiledTemplate(key, modelType, true);
+        }
+
+        private static RazorEngineService GetPrewarmingService(IRazorEngineService service, Type modelType)
+        {
+            DynamicWrapperService.CheckModelType(modelType);
+            var wrapper = service as DynamicWrapperService;
+            var core = (wrapper == null ? service : wrapper.Origin) as RazorEngineService;
+            if (core == null)
+                throw new NotSupportedException("CompileOrLoad requires the built-in RazorEngine service.");
+            return core;
+        }
+
+        /// <summary>
+        /// Adds a template source and prepares it without executing it.
+        /// </summary>
+        /// <param name="service">The built-in template service.</param>
+        /// <param name="templateSource">The template source.</param>
+        /// <param name="name">The stable template name.</param>
+        /// <param name="modelType">The model type, or null for a dynamic model.</param>
+        public static void CompileOrLoad(this IRazorEngineService service, ITemplateSource templateSource, string name, Type modelType = null)
+        {
+            if (service == null)
+                throw new ArgumentNullException("service");
+            if (templateSource == null)
+                throw new ArgumentNullException("templateSource");
+            var core = GetPrewarmingService(service, modelType);
+            var key = service.GetKey(name);
+            service.AddTemplate(key, templateSource);
+            core.GetCompiledTemplate(key, modelType, true);
+        }
+
+        /// <summary>
         /// See <see cref="RazorEngineService.Compile"/>.
         /// </summary>
         /// <param name="service"></param>

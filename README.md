@@ -159,9 +159,29 @@ The main interface to provide RazorEngine with templates is the `ITemplateManage
 You should either pick one of the available implementations or write your own.
 See [TemplateManager and Caching documentation](http://antaris.github.io/RazorEngine/TemplateManager.html) for details.
 
+## DNN persistent cache
+
+When hosted by ASP.NET with an application path, the built-in Roslyn compiler and default reference resolver reuse compiled templates from `<site root>\App_Data\RazorEngine\Cache` when `Debug` is false. The first request after a recycle resolves the template and its compilation inputs, then loads a matching cached assembly or compiles a new one. Explicit `Compile` calls always compile, but also publish the result for later reuse. For prewarming without executing the template, `CompileOrLoad` reuses a matching in-memory or persistent assembly and compiles only on a miss. It is supported by the built-in service. Custom compilers and reference resolvers are not persisted; debug mode always compiles for debugging.
+
+Each cache slot is a DLL with a recognizable template file name or key and a hash of the stable template identity and model/base types. Changing the template or compiler inputs replaces that slot rather than changing its filename, provided the caller keeps the same template key and path. Distinct model/base types have separate slots. Callers that supply only a content-derived key, such as DNNrocket's normal rendering path, get a stable name only while the content and key stay the same; RazorEngine cannot identify the original path unless its caller supplies it.
+
+For persistent non-debug compilation in an ASP.NET host, compiler references come from ASP.NET's configured application reference set (`BuildManager.GetReferencedAssemblies`), plus the template and model type assemblies, rather than from all assemblies loaded so far. The same set is used to compile and validate the cache. Applications relying on assemblies loaded outside ASP.NET's reference set must add them to the application references; custom reference resolvers retain their existing behavior but bypass persistent caching.
+
+The app-pool identity needs permission to create, read, write and delete files under `App_Data\RazorEngine`. Only trusted identities should be able to modify this directory: its cache contains executable code. Ensure IIS denies direct web access to `App_Data`. Do not put the cache in `bin`. The cache is disposable; deleting it causes recompilation. Cache validation includes template content and key, generated source, model and base types, compiler and reference assemblies, and runtime information. Changes to the available references can cause a cache miss even when the template itself has not changed.
+
+To diagnose reuse, configure a `System.Diagnostics.Trace` listener for the application. Informational messages beginning `RazorEngine persistent cache hit`, `miss`, or `bypass` report the outcome; warnings report cache access or loading failures. An `inputs changed` message means a DLL was found for the slot but its compilation fingerprint did not match. A hit avoids Roslyn compilation, but still generates Razor source, resolves and hashes reference assemblies, loads the DLL and performs application startup work. Changes in ASP.NET's configured reference set or reference contents cause a miss; reference order alone does not affect validation. Upgrading RazorEngine causes a one-time cache miss; old extensionless cache entries are not reused.
+
+For detailed comparisons, configure the `RazorEngine.PersistentCache` trace source with its switch set to `Verbose` and attach a listener. It logs the compilation identity, a hash of generated source and the filenames and hashes of the resolved references, but not the source itself. Compare entries associated with the identities from the normal cache messages before and after recycling; disable verbose tracing after diagnosis because it can produce substantial output. If generated-source and reference hashes match but identities differ, other validated inputs such as compiler assemblies or runtime settings changed.
+
+Template changes are checked on use, including includes and layouts. Use `RunCompile` to compile or reload a changed template; `Run` remains a cached-only operation and throws if the cached source is stale. In an ASP.NET application, adding changed dynamic template content under an existing key replaces the previous source. Loaded template assemblies cannot be individually unloaded from the .NET Framework app domain, so repeated changes increase memory use until the app pool recycles. Cache entries not written or reloaded from disk for 30 days are eligible for cleanup on service startup; in-memory use does not refresh this timer. File and cache cleanup errors are written to `System.Diagnostics.Trace`.
+
+Coordination is between worker processes on the same Windows machine. A cache shared by multiple servers requires additional cross-machine coordination and is not supported. Configure separate local caches for each server.
+
 ## Temporary files
 
-When `Debug` is false, RazorEngine compiles the template assembly in memory and does not leave a temp folder. When `Debug` is true, source and PDBs are written to a temp folder so a debugger can step into them. RazorEngine tries hard to delete those files, but this is not always possible.
+In a hosted application, CodeDom compiler scratch files use unique directories under `<site root>\App_Data\RazorEngine\Temp` and are cleaned after compilation. The built-in Roslyn compiler emits in memory when `Debug` is false, so it has no RazorEngine scratch files in this case. When `Debug` is true, generated source, DLLs and PDBs are kept under `<site root>\App_Data\RazorEngine\Debug` while needed for debugging; outside an ASP.NET application path the system temp directory is used. DNN working folders have exclusive ownership while in use. On service startup, abandoned working folders in both locations at least 24 hours old are eligible for cleanup on local fixed disks. Debugging files may remain until their app domain unloads, and locked files can require a later cleanup. External compiler processes, IIS and other components may use their own temporary locations; RazorEngine does not change the process-wide Windows temp directory.
+
+RazorEngine tries hard to delete debug files, but this is not always possible.
 This is especially true if you run RazorEngine from the default `AppDomain`.
 RazorEngine will warn you in this situation by writing to the stderr. 
 One way to switch into a new AppDomain is to use the following snippet:
@@ -199,7 +219,7 @@ For the following scenario:
 
  * Your templates are limited in number.
  * You fully trust your templates.
- * You don't need any kind of debugging support (`Debug` stays false, so nothing is written to a temp folder).
+ * You don't need any kind of debugging support (`Debug` stays false, so no debug temp folder is needed).
  * Your templates do not change in runtime.
 
 `config.DisableTempFileLocking` no longer selects a file path. In-memory compilation already avoids locking files. `RazorEngineService` still rejects `Debug` together with `DisableTempFileLocking`.
