@@ -1,7 +1,7 @@
 ﻿
 Microsoft Visual Studio Solution File, Format Version 12.00
-# Visual Studio Version 17
-VisualStudioVersion = 17.0.31903.59
+# Visual Studio Version 18
+VisualStudioVersion = 18.13.12514.329 stable
 MinimumVisualStudioVersion = 10.0.40219.1
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "src", "src", "{99C4525B-D4B3-4F69-AE4F-997F05977C9E}"
 EndProject
@@ -14,6 +14,9 @@ EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "RazorEngine.Hosts.Console", "src\source\RazorEngine.Hosts.Console\RazorEngine.Hosts.Console.csproj", "{F5A15C4A-F58F-474B-9A1A-0B0DF370266F}"
 EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "test", "test", "{BCA51EC9-85EC-43A4-BBAA-F21D7945806B}"
+	ProjectSection(SolutionItems) = preProject
+		check_cached_files.ps1 = check_cached_files.ps1
+	EndProjectSection
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "TestHelper", "src\test\TestHelper\TestHelper.csproj", "{16866EE4-BB29-498D-A76E-19BCBB0E9965}"
 EndProject
@@ -27,9 +30,6 @@ Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
 		Release|Any CPU = Release|Any CPU
-	EndGlobalSection
-	GlobalSection(SolutionProperties) = preSolution
-		HideSolutionNode = FALSE
 	EndGlobalSection
 	GlobalSection(ProjectConfigurationPlatforms) = postSolution
 		{C457D4AC-6BFC-4643-986E-DC0FE38B7F6B}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
@@ -61,6 +61,9 @@ Global
 		{FE4059D3-09F1-4991-B98B-E70CB8FC9396}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{FE4059D3-09F1-4991-B98B-E70CB8FC9396}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
 	GlobalSection(NestedProjects) = preSolution
 		{D68BF4E8-721A-4663-A75B-6FF06CD127EF} = {99C4525B-D4B3-4F69-AE4F-997F05977C9E}
 		{C457D4AC-6BFC-4643-986E-DC0FE38B7F6B} = {D68BF4E8-721A-4663-A75B-6FF06CD127EF}
@@ -71,5 +74,8 @@ Global
 		{57F08B58-09D6-4221-A629-7260C3A625BE} = {BCA51EC9-85EC-43A4-BBAA-F21D7945806B}
 		{F23BFAF9-0595-4EDC-8360-4B57C4C5B965} = {BCA51EC9-85EC-43A4-BBAA-F21D7945806B}
 		{FE4059D3-09F1-4991-B98B-E70CB8FC9396} = {BCA51EC9-85EC-43A4-BBAA-F21D7945806B}
+	EndGlobalSection
+	GlobalSection(ExtensibilityGlobals) = postSolution
+		SolutionGuid = {DD0DC61C-DB49-4500-AA8F-2C91CE291A20}
 	EndGlobalSection
 EndGlobal

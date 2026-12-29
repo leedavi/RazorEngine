@@ -3,7 +3,7 @@
     <!-- Razor 4 line only (net451). The 3.x line (net40/net45) is out of scope. -->
     <TargetFramework>net451</TargetFramework>
     <DefineConstants>$(DefineConstants);NET45;RAZOR4</DefineConstants>
-    <AssemblyName>RazorEngine</AssemblyName>
+    <AssemblyName>RocketRazorEngine</AssemblyName>
     <RootNamespace>RazorEngine</RootNamespace>
     <PackageId>RazorEngine</PackageId>
     <IsPackable>true</IsPackable>
